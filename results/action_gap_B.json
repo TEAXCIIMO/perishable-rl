@@ -1,0 +1,33 @@
+{
+ "DIP-EW": {
+  "frac_suboptimal": 0.35828571428571426,
+  "mean_regret": 0.09455726112792692,
+  "p90_regret": 0.3926952253859781,
+  "median_regret_when_wrong": 0.13243290902460103
+ },
+ "BS (regular only)": {
+  "frac_suboptimal": 0.37014285714285716,
+  "mean_regret": 0.23096374472300102,
+  "p90_regret": 0.5395033600752868,
+  "median_regret_when_wrong": 0.19487917493893292
+ },
+ "_second_best_gap_median": 0.1606066386442535,
+ "DQN (joint)": {
+  "frac_suboptimal": 0.5695428571428571,
+  "mean_regret": 0.31516704761197023,
+  "p90_regret": 0.9561414491945015,
+  "median_regret_when_wrong": 0.3827367037468775
+ },
+ "Branching DQN": {
+  "frac_suboptimal": 0.8790857142857142,
+  "mean_regret": 0.9286063231257284,
+  "p90_regret": 1.9561307479699281,
+  "median_regret_when_wrong": 0.7822020531599719
+ },
+ "Residual DQN": {
+  "frac_suboptimal": 0.44645714285714294,
+  "mean_regret": 0.1606418606971301,
+  "p90_regret": 0.4941017795530255,
+  "median_regret_when_wrong": 0.2744194379984492
+ }
+}

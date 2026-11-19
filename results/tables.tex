@@ -1,0 +1,60 @@
+% Table: main results (rho = 0.2)
+\begin{tabular}{lrrrrrr}
+\toprule
+ & \multicolumn{2}{c}{A ($m{=}3,L_r{=}2$)} & \multicolumn{2}{c}{B ($m{=}4,L_r{=}2$)} & \multicolumn{2}{c}{C ($m{=}5,L_r{=}3$)} \\
+Method & Cost & Gap\% & Cost & Gap\% & Cost & Gap\% \\
+\midrule
+Exact DP (optimal) & 13.65 & 0.00 & 13.01 & 0.00 & n/a & -- \\
+\midrule
+BS (regular only) & 14.16 & +3.79 & 13.24 & +1.79 & 13.58 & +1.66 \\
+TBS & 14.64 & +7.26 & 14.09 & +8.34 & 14.01 & +4.86 \\
+DIP & 13.87 & +1.63 & 13.11 & +0.78 & 13.38 & +0.10 \\
+DIP-EW & 13.79 & +1.03 & 13.10 & +0.67 & 13.36 & +0.00 \\
+\midrule
+Q-learning & 13.94 $\pm$ 0.07 & +2.19 & 13.42 $\pm$ 0.06 & +3.15 & -- & -- \\
+SARSA & 13.89 $\pm$ 0.05 & +1.79 & 13.44 $\pm$ 0.06 & +3.31 & -- & -- \\
+\midrule
+DQN (joint) & 13.95 $\pm$ 0.06 & +2.20 & 13.34 $\pm$ 0.09 & +2.56 & 13.53 $\pm$ 0.10 & +1.28 \\
+Branching DQN & 14.76 $\pm$ 0.27 & +8.17 & 13.96 $\pm$ 0.27 & +7.30 & 13.48 $\pm$ 0.07 & +0.85 \\
+Residual DQN & 13.86 $\pm$ 0.04 & +1.59 & 13.17 $\pm$ 0.07 & +1.21 & 13.35 $\pm$ 0.04 & -0.12 \\
+\bottomrule
+\end{tabular}
+
+% Table: KPIs on instance C
+\begin{tabular}{lrrrr}
+\toprule
+Method & Cost & Waste\% & Fill\% & Express\% \\
+\midrule
+BS (regular only) & 13.58 & 1.1 & 91.6 & 0.0 \\
+DIP-EW & 13.36 & 1.0 & 93.7 & 3.4 \\
+DQN (joint) & 13.53 & 0.9 & 91.9 & 3.8 \\
+Branching DQN & 13.48 & 0.5 & 91.0 & 9.3 \\
+Residual DQN & 13.35 & 0.8 & 92.2 & 3.3 \\
+\bottomrule
+\end{tabular}
+
+% Table: feature ablation (B, joint DQN)
+\begin{tabular}{lrr}
+\toprule
+State features & Cost & Gap to DP\% \\
+\midrule
+Full (age + weekday) & 13.34 $\pm$ 0.09 & +2.56 \\
+No stock-age (total only) & 13.29 $\pm$ 0.09 & +2.20 \\
+No weekday & 13.52 $\pm$ 0.07 & +3.93 \\
+\midrule
+Residual DQN, base-initialised & 13.23 $\pm$ 0.07 & +1.71 \\
+\bottomrule
+\end{tabular}
+
+% Table: exact per-decision regret on B (median best/second-best gap 0.161)
+\begin{tabular}{lrrr}
+\toprule
+Policy & Subopt.\% & Mean regret & P90 regret \\
+\midrule
+BS (regular only) & 37 & 0.23 & 0.54 \\
+DIP-EW & 36 & 0.09 & 0.39 \\
+DQN (joint) & 57 & 0.32 & 0.96 \\
+Branching DQN & 88 & 0.93 & 1.96 \\
+Residual DQN & 45 & 0.16 & 0.49 \\
+\bottomrule
+\end{tabular}
