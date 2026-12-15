@@ -6,8 +6,12 @@
 \usepackage{hyperref}
 \usepackage{algorithm}
 \usepackage{algorithmic}
-\newcommand{\theHalgorithm}{\arabic{algorithm}}
+\providecommand{\theHalgorithm}{\arabic{algorithm}}
 \usepackage[accepted]{icml2025}
+% replace the template's "Proceedings of ICML 2025" notice with the course
+\makeatletter
+\renewcommand{\ICML@appearing}{\textit{ELEN E6885 Reinforcement Learning, final project report, Columbia University, Fall 2026.}}
+\makeatother
 \usepackage{amsmath,amssymb,mathtools,amsthm}
 \usepackage[capitalize,noabbrev]{cleveref}
 
@@ -19,12 +23,13 @@
 \icmltitle{Learning to Order Perishables under Cold-Chain Disruptions\\with Dual Sourcing}
 
 \begin{icmlauthorlist}
-\icmlauthor{Member One}{cu}
-\icmlauthor{Member Two}{cu}
+\icmlauthor{Tianyi Chen}{cu}
+\icmlauthor{Ruofei Du}{cu}
 \end{icmlauthorlist}
 
 \icmlaffiliation{cu}{Columbia University, New York, NY, USA}
-\icmlcorrespondingauthor{Member One}{uni1@columbia.edu}
+\icmlcorrespondingauthor{Tianyi Chen}{tc3485@columbia.edu}
+\icmlcorrespondingauthor{Ruofei Du}{rd3224@columbia.edu}
 
 \icmlkeywords{reinforcement learning, inventory control, perishable goods, dual sourcing, DQN}
 
@@ -34,64 +39,54 @@
 \printAffiliationsAndNotice{}
 
 \begin{abstract}
-We study daily replenishment of a perishable product in a cold chain where regular shipments may lose shelf life due to temperature excursions, a faster but more expensive express channel is available, and demand follows a weekly pattern. We formulate the problem as an MDP and solve two instances (up to 61{,}047 states) exactly with dynamic programming. This lets us measure the true optimality gap of classical dual-sourcing policies, tabular Q-learning and SARSA, and three deep Q-network designs, including a Residual DQN that learns bounded corrections to a heuristic. A waste-aware dual-index policy that we propose comes within 0.7--1.0\% of the optimum and beats every learning method. Residual DQN is the best learner (1.2--1.6\% from optimal) and matches the heuristic on a larger instance where DP is intractable; plain and branching DQN are 2--8\% from optimal. Using the exact Q-function we show why: the cost difference between the best and second-best order is typically about 1\% of a single day's cost, below what TD-learned value estimates can resolve. The advantage of learning grows as the cold chain becomes less reliable.
+We study daily replenishment of a perishable product in a cold chain where regular shipments may lose shelf life through temperature excursions, a faster but costlier express channel exists, and demand has a weekly pattern. We solve two instances (up to 61{,}047 states) exactly with dynamic programming and use the optimum to score classical dual-sourcing policies, tabular Q-learning/SARSA and three DQN designs. A waste-aware dual-index heuristic comes within 0.6--1.1\% of optimal and beats every value-based learner where the optimum is known; the exact Q-function shows why: the best and second-best orders typically differ by about 1\% of one day's cost, below what TD-learned values resolve. We therefore keep the heuristic's structure, make its parameters state-dependent, and train them by differentiating simulated cost through the dynamics. This removes about three quarters of the heuristic's gap (0.24\% and 0.14\% from the exact optimum) and is 1.0\% cheaper than the heuristic on a DP-intractable instance. With three products sharing a cold room and a refrigerated truck, the same method coordinates them and is 1.1\% cheaper than a jointly tuned heuristic.
 \end{abstract}
 
 \section{Introduction}
-Roughly 14\% of the world's food is lost between harvest and retail and a further 17\% is wasted in retail, food service and households \cite{fao2019,unep2021}. For a grocery retailer the daily replenishment of a perishable product is a trade-off between lost sales (too little stock) and outdating (too much stock) that is far harder than for durable goods: the optimal order depends not only on \emph{how much} is on hand but on \emph{how old} it is \cite{nahmias1982,karaesmen2011}. Two features of real cold chains make this harder still. First, refrigerated transport occasionally fails; a shipment that suffered a temperature excursion arrives with a shorter remaining shelf life. Second, retailers can usually hedge with an \emph{express} channel (a nearby wholesaler or a dedicated delivery) that is faster and fresher but more expensive. Dual sourcing is a notoriously hard problem even without perishability; its optimal policy has no simple structure \cite{veeraraghavan2008,allon2010}.
+Roughly 14\% of the world's food is lost between harvest and retail and a further 17\% is wasted in retail, food service and households \cite{fao2019,unep2021}. For a grocery retailer, daily replenishment of a perishable product trades lost sales (too little stock) against outdating (too much), and is far harder than for durable goods: the optimal order depends not only on \emph{how much} is on hand but on \emph{how old} it is \cite{nahmias1982,karaesmen2011}. Real cold chains add two complications. Refrigerated transport occasionally fails, and a shipment that suffered a temperature excursion arrives with a shorter shelf life. And retailers can usually hedge with an \emph{express} channel, a nearby wholesaler or dedicated delivery, that is faster and fresher but more expensive. Dual sourcing is hard even without perishability; its optimal policy has no simple structure \cite{veeraraghavan2008,allon2010}.
 
-We formulate this cold-chain problem as a Markov decision process (MDP) with stock ages, a regular-order pipeline, random shelf-life damage and weekly demand seasonality, and ask three questions. (i) How far from optimal are the classical, carefully tuned replenishment policies? (ii) Can model-free reinforcement learning (RL) close the remaining gap, and which RL design does so most reliably? (iii) How does the value of the express channel, and the advantage of learning, change as the cold chain becomes less reliable? Unlike most RL inventory studies we can answer (i) and (ii) \emph{exactly} on two instances by solving the MDP with dynamic programming (DP), and we then use a third, DP-intractable instance to test whether the conclusions carry over.
+We formulate this cold-chain problem as a Markov decision process (MDP) with stock ages, a regular-order pipeline, random shelf-life damage and weekly seasonality, and ask four questions. (i) How far from optimal are carefully tuned classical policies? (ii) Can model-free reinforcement learning (RL) close the remaining gap, and if not, why not? (iii) Is there a learning method that does close it? (iv) Do the conclusions hold when several products compete for the same cold room and truck? Unlike most RL inventory studies we answer (i)--(iii) \emph{exactly} on two instances solved by dynamic programming (DP), and use a DP-intractable instance and a three-product system to test whether the conclusions carry over.
 
 \section{Related Work and Contributions}
-\textbf{Perishable inventory.} Since \citet{nahmias1982} it is known that optimal ordering for perishables requires the full age profile of the stock, which makes exact DP intractable beyond small shelf lives \cite{karaesmen2011}. Practical policies therefore keep the base-stock form and correct the inventory position with an estimate of future outdating, e.g.\ the BSP-EW rules of \citet{haijema2019}, who show that stock-age information is valuable.
-\textbf{Dual sourcing.} The dual-index policy (DIP) of \citet{veeraraghavan2008} tracks two inventory positions with separate order-up-to levels; the tailored base-surge (TBS) policy of \citet{allon2010} orders a constant regular quantity and uses the express channel only to surge. Both were designed for non-perishable goods.
-\textbf{Deep RL for inventory.} \citet{gijsbrechts2022} showed that A3C can match strong heuristics on lost-sales, dual-sourcing and multi-echelon problems, but needs careful tuning. \citet{demoor2022} improved DQN on a perishable problem by \emph{reward shaping} with a base-stock teacher. \textbf{Residual policy learning} \cite{silver2018residual,johannink2019}, in which an RL agent learns corrections on top of a fixed controller, has been used in robotics but, to our knowledge, not for inventory control.
+\textbf{Perishable inventory.} Since \citet{nahmias1982} it is known that optimal ordering for perishables requires the full age profile of the stock, which makes exact DP intractable beyond small shelf lives \cite{karaesmen2011}. Practical policies keep the base-stock form and correct the inventory position by projected outdating, e.g.\ the BSP-EW rules of \citet{haijema2019}.
+\textbf{Dual sourcing.} The dual-index policy (DIP) of \citet{veeraraghavan2008} tracks two inventory positions with separate order-up-to levels; the tailored base-surge (TBS) policy of \citet{allon2010} orders a constant regular quantity and uses the express channel only to surge. Both were designed for durable goods.
+\textbf{Deep RL for inventory.} \citet{gijsbrechts2022} showed that deep RL can match strong heuristics on lost-sales, dual-sourcing and multi-echelon problems, but needs careful tuning; \citet{demoor2022} improved DQN on a perishable problem by reward shaping with a base-stock teacher. Residual policy learning \cite{silver2018residual,johannink2019} learns corrections on top of a fixed controller in robotics.
+\textbf{Differentiable simulation.} When all randomness is exogenous, a policy's simulated cost can be differentiated through the dynamics; \citet{alvo2023} train neural inventory policies this way (HDPO), and \citet{liao2026} show that embedding a classical perishable policy in a network makes learning more data-efficient. We combine both ideas on top of a waste-aware heuristic and evaluate the result against the exact optimum.
 
 \textbf{Our contributions.}
-\begin{itemize}\setlength\itemsep{1pt}
-\item \emph{A cold-chain benchmark with exact optima.} We combine perishability, stochastic shelf-life damage, dual sourcing, weekly seasonality and a storage capacity in one MDP, and solve two instances (up to 61{,}047 states, 45 actions) exactly with modified policy iteration, so every method can be scored by its optimality gap.
-\item \emph{Waste-aware dual-index heuristic.} We combine DIP with the estimated-waste correction of BSP-EW (DIP-EW), and show it is the strongest classical baseline.
-\item \emph{Systematic RL comparison.} Tabular Q-learning and SARSA, joint-action Double DQN, Branching DQN \cite{tavakoli2018} and a \emph{Residual DQN} that learns bounded corrections to DIP-EW, under identical, common-random-number evaluation.
-\item \emph{Sensitivity to cold-chain reliability.} We quantify the value of the express channel and the gaps of all methods as the damage probability varies.
+\begin{itemize}\setlength\itemsep{0pt}
+\item \emph{A cold-chain benchmark with exact optima}: perishability, shelf-life damage, dual sourcing and weekly seasonality in one MDP, solved exactly on two instances, with exact average-cost evaluation of any policy.
+\item \emph{A waste-aware dual-index heuristic} (DIP-EW) and a comparison of tabular, joint, branching and residual DQN learners under common random numbers.
+\item \emph{Why value-based RL stalls}: an exact per-decision regret and action-gap analysis.
+\item \emph{A structured pathwise policy}: DIP-EW with state-dependent parameters, trained by differentiating simulated cost; 0.14--0.24\% from the exact optimum.
+\item \emph{A multi-product cold chain} with a shared cold room and truck, in which this policy learns to coordinate the products.
 \end{itemize}
 
 \section{Approach}
 \subsection{The cold-chain inventory MDP}
-A retailer sells one product with shelf life $m$ days. Each evening it orders $r_t\in\{0,\dots,Q_r\}$ units from a regular supplier (unit cost $c_r$, lead time $L_r\ge 2$ days) and $e_t\in\{0,\dots,Q_e\}$ units express (unit cost $c_e>c_r$, delivered the next morning). The next day proceeds as follows:
+A retailer sells one product with shelf life $m$ days. Each evening it orders $r_t\in\{0,\dots,Q_r\}$ units from a regular supplier (unit cost $c_r$, lead time $L_r\ge2$ days) and $e_t\in\{0,\dots,Q_e\}$ units express (unit cost $c_e>c_r$, delivered the next morning). The next day proceeds as follows:
 (1)~the express order arrives with life $m$; the regular order placed $L_r-1$ days earlier arrives with life $m$, or, with probability $\rho$ (a cold-chain failure), with life $m-\delta$; the damage is observed on arrival;
-(2)~stock above the cold-room capacity $C$ is discarded;
-(3)~demand $D_t\sim\mathrm{Poisson}(\lambda f_{w_t})$, where $f_w$ is a weekday factor (Fri.\ 1.15, Sat.\ 1.35, Mon.\ 0.85, \dots), is served first-in-first-out (FIFO); unmet demand is lost;
+(2)~stock above the cold-room capacity $C$ is discarded (on the test stream only the tabular learners on B ever reach it, for under 0.2\% of arriving units);
+(3)~demand $D_t\sim\mathrm{Poisson}(\lambda f_{w_t})$, with weekday factor $f_w$ (Mon.\ 0.85, \dots, Fri.\ 1.15, Sat.\ 1.35), is served first-in-first-out (FIFO); unmet demand is lost;
 (4)~unsold units with one day of life left expire; the rest age by one day.
 
-\textbf{State.} $s_t=(x_1,\dots,x_{m-1},\,o_1,\dots,o_{L_r-1},\,w_t)$, where $x_i$ is the stock with $i$ days of life left, $o_j$ the regular order due in $j$ days and $w_t$ the weekday. \textbf{Action.} $a_t=(r_t,e_t)$, i.e.\ $(Q_r{+}1)(Q_e{+}1)=45$ joint actions. \textbf{Cost.}
+\textbf{State} $s_t=(x_1,\dots,x_{m-1},o_1,\dots,o_{L_r-1},w_t)$: $x_i$ is the stock with $i$ days of life left, $o_j$ the regular order due in $j$ days, $w_t$ the weekday. \textbf{Action} $a_t=(r_t,e_t)$, 45 joint actions. \textbf{Cost}
 \begin{equation}
-c_t = c_r r_t + c_e e_t + h\,I_t + p\,\ell_t + w\,(o^{\mathrm{exp}}_t+o^{\mathrm{cap}}_t),
+c_t = c_r r_t + c_e e_t + h\,I_t + p\,\ell_t + w\,o_t,
 \label{eq:cost}
 \end{equation}
-where $I_t$ is the stock kept overnight, $\ell_t$ lost sales, and $o^{\mathrm{exp}}_t,o^{\mathrm{cap}}_t$ expired and discarded units. The agent minimises $\mathbb{E}[\sum_t\gamma^t c_t]$ with $\gamma=0.99$; we report the long-run average daily cost.
-We use $\lambda=3$, $Q_r=8$, $Q_e=4$, $C=16$, $c_r=3$, $c_e=5$, $h=1$, $p=10$, $w=5$, $\rho=0.2$ unless stated, and three instances: \textbf{A} ($m{=}3,L_r{=}2,\delta{=}1$; 9{,}639 states), \textbf{B} ($m{=}4,L_r{=}2,\delta{=}1$; 61{,}047 states) and \textbf{C} ($m{=}5,L_r{=}3,\delta{=}2$; $2.7$M states, $\approx 4\cdot 10^9$ state-action-outcome triples, beyond exact DP on our hardware).
+with $I_t$ the stock kept overnight, $\ell_t$ lost sales and $o_t$ expired or discarded units. We use $\lambda{=}3$, $Q_r{=}8$, $Q_e{=}4$, $C{=}16$, $c_r{=}3$, $c_e{=}5$, $h{=}1$, $p{=}10$, $w{=}5$, $\rho{=}0.2$ unless stated, and three instances: \textbf{A} ($m{=}3,L_r{=}2,\delta{=}1$; 9{,}639 states), \textbf{B} ($m{=}4,L_r{=}2,\delta{=}1$; 61{,}047 states) and \textbf{C} ($m{=}5,L_r{=}3,\delta{=}2$; 2.7M states, $\approx4\cdot10^9$ state-action-outcome triples, beyond exact DP on our hardware).
 
 \subsection{Exact dynamic programming}
-Because each age class and pipeline slot originates from one order and on-hand stock is capped at $C$, the state space is finite and is enumerated exactly. We build transition tables from the same simulator code used by all other methods and solve the Bellman optimality equation
-$V^*(s)=\min_a \mathbb{E}\big[c(s,a,\xi)+\gamma V^*(s')\big]$
-with modified policy iteration \cite{puterman1994}: a greedy improvement step followed by 100 partial-evaluation sweeps, stopped when the span of the Bellman residual is below $10^{-3}$. Demand is truncated at its $1-10^{-7}$ quantile. Instance B (61{,}047 states, 45 actions, 38 outcomes) is built and solved in under three minutes on a laptop CPU; 11 improvement steps suffice.
+Each age class and pipeline slot comes from one order and on-hand stock is capped at $C$, so the state space is finite and is enumerated exactly. Transition tables are built from the same simulator code used by all other methods, and the discounted Bellman equation ($\gamma{=}0.99$) is solved by modified policy iteration \cite{puterman1994}: a greedy step followed by 100 partial-evaluation sweeps, until the span of the Bellman residual is below $10^{-3}$. Demand is truncated at its $1-10^{-7}$ quantile. B is built and solved in under three minutes on a laptop CPU.
+Since we report average cost, we also solve the average-cost MDP by modified relative value iteration (with an aperiodicity transform, as the weekday makes the chain periodic), certified by $\min_s(Th-h)(s)\le g^*\le\max_s(Th-h)(s)$, and compute the \emph{exact} long-run average cost $g(\pi)$ of any table policy from its stationary distribution. The discounted optimum is within 0.002\% (A) and 0.004\% (B) of $g^*$, so we call it optimal; exact gaps $g(\pi)/g^*-1$ have no simulation noise.
 
 \subsection{Classical policies}
-Let $\mu_k$ be the expected demand $k$ days ahead, $IP_e$ the on-hand stock plus the regular batch arriving tomorrow and $IP$ the on-hand stock plus all regular orders in transit. All targets are weekday-aware forecasts plus a tuned safety term.
-\textbf{BS} (regular only): $r=[\sum_{k<L_r}\mu_k + a - IP]^+$.
-\textbf{TBS}: constant $r=R$; $e=[\mu_0+a_e-IP_e]^+$.
-\textbf{DIP}: $e=[\mu_0+a_e-IP_e]^+$, then $r=[\sum_{k<L_r}\mu_k+a_r-IP-e]^+$.
-\textbf{DIP-EW} (ours): DIP where $IP_e$ and $IP$ are reduced by the outdating projected over 1 and $L_r$ days, respectively, by rolling the stock forward with mean demand.
-All parameters are tuned by exhaustive grid search on a validation demand stream.
+With $\mu_k$ the mean demand $k$ days ahead, $IP_e$ on-hand stock plus tomorrow's regular arrival and $IP$ on-hand stock plus all regular orders in transit: \textbf{BS} (regular only) $r=[\sum_{k<L_r}\mu_k+a-IP]^+$; \textbf{TBS} constant $r=R$, $e=[\mu_0+a_e-IP_e]^+$; \textbf{DIP} $e=[\mu_0+a_e-IP_e]^+$, then $r=[\sum_{k<L_r}\mu_k+a_r-IP-e]^+$; \textbf{DIP-EW} (ours) is DIP with $IP_e$ and $IP$ reduced by the outdating projected over 1 and $L_r$ days under mean demand. Parameters are grid-searched on a validation stream.
 
-\subsection{Reinforcement learning}
-\textbf{Tabular.} Q-learning \cite{watkins1992} and SARSA \cite{rummery1994} on the exact state space, sampling one long trajectory ($10^7$ steps), $\epsilon$-greedy exploration decaying from 0.3 to 0.01 and step size $\alpha_n=\max(0.01,n^{-0.6})$ per state-action pair. $Q$ is initialised to the discounted cost of DIP-EW; initialising at 0 is wildly optimistic (all rewards are negative) and makes the greedy policy pick untried actions in rarely visited states.
-
-\textbf{Deep RL.} All agents use Double DQN \cite{mnih2015,vanhasselt2016} with experience replay ($2\cdot10^5$), a target network (synchronised every 1{,}000 updates), Huber loss, Adam ($5\cdot10^{-4}$), 16 parallel environments, and $3\cdot10^5$ ($5\cdot10^5$ for C) environment steps. The input is the normalised age profile and pipeline, the inventory position, a one-hot weekday and the next day's forecast. We compare three output designs:
-\textbf{Joint DQN} has one Q-value per $(r,e)$ pair (45 outputs).
-\textbf{Branching DQN} \cite{tavakoli2018} shares a torso and has one head per supplier ($9+5$ outputs), with the target $y=-c+\gamma\frac1{2}\sum_{d}Q^-_d(s',\arg\max_{a_d}Q_d(s',a_d))$.
-\textbf{Residual DQN} (\cref{alg:res}) chooses a correction $(\Delta_r,\Delta_e)\in\{-2,\dots,2\}^2$ (25 outputs) added to the DIP-EW order, and also observes the DIP-EW order as a feature. The zero correction reproduces DIP-EW, so the agent only has to learn \emph{where} the heuristic is wrong; the action space shrinks from 45 to 25 and even random exploration stays within $\pm2$ units of a sensible order.
-For every method the checkpoint with the lowest validation cost is kept; all reported numbers are on a separate test stream.
+\subsection{Value-based reinforcement learning}
+\textbf{Tabular.} Q-learning \cite{watkins1992} and SARSA \cite{rummery1994} on the exact state space, along one trajectory of $10^7$ steps, with $\epsilon$-greedy exploration decaying from 0.3 to 0.01 and step size $\max(0.01,n^{-0.6})$ per state-action pair. $Q$ is initialised to the discounted cost of DIP-EW; zero would be wildly optimistic, as all rewards are negative.
+\textbf{Deep RL.} All agents use Double DQN \cite{mnih2015,vanhasselt2016} with experience replay ($2\cdot10^5$), a target network, Huber loss, Adam, 16 parallel environments and $3\cdot10^5$ ($5\cdot10^5$ on C) steps. The input is the normalised age profile and pipeline, the inventory position, a one-hot weekday and the next day's forecast. \textbf{Joint DQN} has one Q-value per $(r,e)$ pair (45 outputs). \textbf{Branching DQN} \cite{tavakoli2018} has one head per supplier ($9+5$ outputs) and averages the heads' values in the target. \textbf{Residual DQN} (ours, \cref{alg:res}) chooses a correction $(\Delta_r,\Delta_e)\in\{-2,\dots,2\}^2$ to the DIP-EW order and also observes that order; the zero correction reproduces DIP-EW, so the agent only learns \emph{where} the heuristic is wrong.
 
 \begin{algorithm}[t]
 \caption{Residual Double DQN on a base policy $\pi_0$}
@@ -109,13 +104,27 @@ For every method the checkpoint with the lowest validation cost is kept; all rep
 \end{algorithmic}
 \end{algorithm}
 
+\subsection{Structured policy by differentiable simulation}
+\label{sec:pathwise}
+Demand and damage do not depend on the orders, so for fixed sample paths the simulated cost is a function of the policy parameters alone. FIFO issuing, expiry and lost sales are piecewise linear, so it is differentiable almost everywhere, and we descend it directly \cite{alvo2023} instead of ranking actions by learned Q-values. We keep the DIP-EW structure and let a network $f_\theta$ (two hidden layers of 64 units, inputs as for DQN) set its parameters per state:
+\begin{align*}
+e &= \big[\mu_0 + a_e + \Delta_e(s) - IP_e + w_e(s)\,EW_1\big]_0^{Q_e},\\
+r &= \big[\textstyle\sum_{k<L_r}\mu_k + a_r + \Delta_r(s) - IP - e\\
+  &\qquad + w_r(s)\,EW_{L_r}\big]_0^{Q_r},
+\end{align*}
+with $EW_k$ the projected outdating over $k$ days, $(\Delta_e,\Delta_r)=3\tanh(f_{1,2})$ and $(w_e,w_r)=1+\tanh(f_{3,4})$. The last layer of $f_\theta$ starts at zero, so training starts \emph{exactly} at the tuned DIP-EW (verified on every state of A and B). Orders are rounded in the forward pass, so simulated states stay integer as in evaluation, with a straight-through gradient \cite{bengio2013}. Each Adam step ($10^{-3}$) rolls a pool of 256 trajectories forward for 112 days on fresh demand and damage samples and back-propagates their mean daily cost; the pool carries over between steps. We run 1{,}500 steps and keep the best validation checkpoint. The differentiable simulator is a line-by-line port of the original and is tested to give identical states and costs.
+
+\subsection{Multi-product extension}
+\label{sec:multi}
+Milk ($m{=}4$, $\lambda{=}3$, costs as above), meat ($m{=}3$, $\lambda{=}2$, $c_r{=}6$, $p{=}18$, $w{=}10$) and yogurt ($m{=}6$, $\delta{=}2$, $\lambda{=}2.5$, $c_r{=}2$, $p{=}6$, $w{=}3$) share a cold room ($C{=}14$; excess goes to a rented trailer at 4 per unit-day) and a truck (13 units). In \textbf{M3} a cold-chain failure damages the whole truckload, in \textbf{M3-indep} each product independently, and \textbf{M3-loose} has no capacities. A joint-action DQN would need 56{,}700 outputs; we compare DIP-EW tuned per product (\emph{indep.}) or jointly by coordinate descent (\emph{coord.}) with the structured policy, whose network (128 units) sees the joint state and sets all products' parameters, starting from the coordinated ones (1{,}000 steps).
+
 \section{Experimental Results}
-\textbf{Protocol.} Every policy is simulated on the same 50 test trajectories of 1{,}100 days (first 100 discarded) with common random numbers for demand and damage, so differences between methods are paired and precise. RL results are mean $\pm$ standard deviation over 5 training seeds (3 seeds in the $\rho$ sweep).
+\textbf{Protocol.} All policies run on the same 50 test trajectories of 1{,}100 days (100 discarded) with common random numbers, and differences are tested with paired $t$-tests; parameters and checkpoints are chosen on a separate validation stream. Learners: mean $\pm$ std over 5 seeds. The test stream has 1\% less demand than its mean, so absolute costs sit about 0.1 below their long-run values; gaps are unaffected, and \cref{tab:exact} gives exact ones.
 
 \begin{table*}[t]
-\caption{Average daily cost on the test stream ($\rho=0.2$). Gap: relative to the exact optimum for A and B; relative to the best heuristic (DIP-EW) for C, where DP is intractable. RL: mean $\pm$ std over 5 seeds.}
+\caption{Average daily cost on the test stream ($\rho=0.2$). Gap: to the exact optimum (A, B) or to DIP-EW (C, where DP is intractable). Learners: mean $\pm$ std over 5 seeds.}
 \label{tab:main}
-\vskip 0.05in
+\vskip 0.03in
 \centering\small
 \begin{tabular}{lrrrrrr}
 \toprule
@@ -127,17 +136,18 @@ Exact DP (optimal) & 13.65 & 0.00 & 13.01 & 0.00 & n/a & -- \\
 BS (regular only) & 14.16 & +3.79 & 13.24 & +1.79 & 13.58 & +1.66 \\
 TBS & 14.64 & +7.26 & 14.09 & +8.34 & 14.01 & +4.86 \\
 DIP & 13.87 & +1.63 & 13.11 & +0.78 & 13.38 & +0.10 \\
-DIP-EW (ours) & \textbf{13.79} & \textbf{+1.03} & \textbf{13.10} & \textbf{+0.67} & 13.36 & 0.00 \\
+DIP-EW (ours) & 13.79 & +1.03 & 13.10 & +0.67 & 13.36 & 0.00 \\
 \midrule
 Q-learning & 13.94 $\pm$ 0.07 & +2.19 & 13.42 $\pm$ 0.06 & +3.15 & -- & -- \\
 SARSA & 13.89 $\pm$ 0.05 & +1.79 & 13.44 $\pm$ 0.06 & +3.31 & -- & -- \\
-\midrule
 DQN (joint) & 13.95 $\pm$ 0.06 & +2.20 & 13.34 $\pm$ 0.09 & +2.56 & 13.53 $\pm$ 0.10 & +1.28 \\
 Branching DQN & 14.76 $\pm$ 0.27 & +8.17 & 13.96 $\pm$ 0.27 & +7.30 & 13.48 $\pm$ 0.07 & +0.85 \\
-Residual DQN (ours) & 13.86 $\pm$ 0.04 & +1.59 & 13.17 $\pm$ 0.07 & +1.21 & \textbf{13.35} $\pm$ 0.04 & \textbf{$-$0.12} \\
+Residual DQN (ours) & 13.86 $\pm$ 0.04 & +1.59 & 13.17 $\pm$ 0.07 & +1.21 & 13.35 $\pm$ 0.04 & $-$0.12 \\
+\midrule
+Structured pathwise (ours) & \textbf{13.68} $\pm$ 0.02 & \textbf{+0.24} & \textbf{13.03} $\pm$ 0.01 & \textbf{+0.18} & \textbf{13.23} $\pm$ 0.00 & \textbf{$-$1.00} \\
 \bottomrule
 \end{tabular}
-\vskip -0.1in
+\vskip -0.12in
 \end{table*}
 
 \begin{figure*}[t]
@@ -149,14 +159,31 @@ Residual DQN (ours) & 13.86 $\pm$ 0.04 & +1.59 & 13.17 $\pm$ 0.07 & +1.21 & \tex
 \vskip -0.1in
 \end{figure*}
 
-\textbf{How good are classical policies?} The regular-only base-stock policy is 1.8--3.8\% above the optimum (\cref{tab:main}). Only part of this is due to the missing express channel: on B the \emph{optimal} single-sourcing policy is just 0.56\% worse than optimal dual sourcing (\cref{fig:rho}a). The rest comes from the simple base-stock form, which ignores stock ages. The tailored base-surge policy is worst: its constant regular order cannot follow the weekly demand pattern. The dual-index policy is within 1.6\% (A) and 0.8\% (B), and our waste-aware DIP-EW lowers this further to \textbf{1.03\%} and \textbf{0.67\%}. It is the best non-optimal method on both instances where the optimum is known.
+\textbf{Classical policies.} The regular-only base-stock policy is 1.8--3.8\% above the optimum (\cref{tab:main}). Only part of this is the missing express channel: on B the \emph{optimal} single-sourcing policy is just 0.56\% worse than optimal dual sourcing; the rest comes from the base-stock form, which ignores stock ages. TBS is worst, as its constant regular order cannot follow the weekly demand pattern. DIP is within 1.6\% (A) and 0.8\% (B), and our waste-aware DIP-EW lowers this to 1.03\% and 0.67\%; it is the best classical policy on all three instances.
 
-\textbf{How good is RL?} No learning method beats DIP-EW where the optimum is known. Among them, Residual DQN is consistently the best (1.6\% and 1.2\% above optimal) and has the lowest seed variance. Joint-action DQN reaches 2.2--2.6\%. Tabular Q-learning and SARSA are competitive on A (1.8--2.2\%) but fall to 3.2--3.3\% on B, where after $10^7$ steps Q-learning has visited only 19\% of the 2.7M state-action pairs. Branching DQN is clearly worst on A and B (7--8\%): averaging the two heads' values in the target ignores how strongly the regular and express orders interact (they are substitutes). On the DP-intractable instance C, Residual DQN is on par with DIP-EW ($-0.12\%\pm0.3\%$ across seeds), while joint and branching DQN are 0.9--1.3\% worse. \Cref{fig:learning} also shows that the deep-RL learning curves stay noisy after convergence; selecting the checkpoint on a validation stream is essential.
+\textbf{Value-based RL.} No value-based learner beats DIP-EW where the optimum is known. Residual DQN is the best (1.2--1.6\%), joint DQN reaches 2.2--2.6\%, tabular methods fall to 3.2--3.3\% on B (Q-learning visits only 19\% of state-action pairs), and Branching DQN is worst (7--8\%), as averaging the heads ignores that the two orders are substitutes. On C, Residual DQN is on par with DIP-EW ($-0.12\%$, $p=0.44$ across seeds); joint and branching DQN are 0.9--1.3\% worse ($p<0.03$). Deep-RL learning curves stay noisy after convergence (\cref{fig:learning}), so selecting checkpoints on a validation stream is essential. Removing the weekday from joint DQN's input costs 1.4 points (\cref{tab:abl}); removing the age profile does not hurt: although the optimal policy uses ages (\cref{fig:policy}), their value lies below what DQN can resolve.
 
 \begin{table}[t]
-\caption{Exact per-decision regret $Q^*(s,\pi(s))-V^*(s)$ on instance B, over 7{,}000 states visited by the optimal policy. The median gap between the best and the second-best order is only 0.16, i.e.\ 1.2\% of one day's cost.}
+\caption{State-feature ablation for joint DQN on B (5 seeds).}
+\label{tab:abl}
+\vskip 0.03in
+\centering\small
+\begin{tabular}{lrr}
+\toprule
+State features & Cost & Gap\% \\
+\midrule
+Full (age profile + weekday) & 13.34 $\pm$ 0.09 & +2.56 \\
+No age profile (total stock only) & 13.29 $\pm$ 0.09 & +2.20 \\
+No weekday & 13.52 $\pm$ 0.07 & +3.93 \\
+\bottomrule
+\end{tabular}
+\vskip -0.15in
+\end{table}
+
+\begin{table}[t]
+\caption{Exact per-decision regret $Q^*(s,\pi(s))-V^*(s)$ on B over 7{,}000 states visited by the optimal policy.}
 \label{tab:regret}
-\vskip 0.05in
+\vskip 0.03in
 \centering\small
 \begin{tabular}{lrrr}
 \toprule
@@ -172,7 +199,29 @@ Residual DQN & 45 & 0.16 & 0.49 \\
 \vskip -0.15in
 \end{table}
 
-\textbf{Why is the last 1\% so hard to learn?} Because DP gives us $Q^*$ exactly, we can measure every single decision (\cref{tab:regret}). DIP-EW chooses a suboptimal order in 36\% of the visited states, but these errors are cheap (mean regret 0.09 cost units). The problem has very small action gaps: the median difference between the best and the second-best order is 0.16, i.e.\ 1.2\% of one day's cost, or about $10^{-4}$ of the state value ($\approx c/(1{-}\gamma)\approx1300$). A Q-network trained on noisy TD targets with $\gamma=0.99$ cannot rank actions at that precision. The DQN agents therefore deviate from the optimum more often than the heuristic does (45--88\% of states), and Residual DQN improves on joint DQN mainly because its bounded corrections make each mistake small (mean regret 0.16 vs.\ 0.32). We also tried initialising Residual DQN exactly at the base policy, with a dueling head whose zero correction has advantage zero and a trust margin before deviating. It did not help (B: $13.23\pm0.07$, +1.71\%; A: +2.1\%): once training starts, noise in the estimated advantages exceeds the margin.
+\textbf{Why the last 1\% is hard to learn.} With $Q^*$ known we score every decision (\cref{tab:regret}). DIP-EW is suboptimal in 36\% of states, but cheaply (mean regret 0.09). The median gap between the best and second-best order is 0.16, about $10^{-4}$ of the state value ($\approx c/(1{-}\gamma)\approx1300$); Q-networks trained on noisy TD targets cannot rank actions at that precision, so DQNs err in 45--88\% of states. Residual DQN helps mainly because its bounded corrections keep each mistake small. Initialising it exactly at the heuristic with a trust margin did not help (B: +1.71\%): advantage noise exceeds the margin.
+
+\begin{table}[t]
+\caption{Exact long-run average cost and gap to the optimum $g^*$ (no simulation noise). Pathwise: mean $\pm$ std over 5 seeds.}
+\label{tab:exact}
+\vskip 0.03in
+\centering\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrrrr}
+\toprule
+ & \multicolumn{2}{c}{A} & \multicolumn{2}{c}{B} \\
+Policy & $g(\pi)$ & Gap\% & $g(\pi)$ & Gap\% \\
+\midrule
+Optimum $g^*$ & 13.748 & 0 & 13.107 & 0 \\
+Discounted DP & 13.749 & +0.002 & 13.108 & +0.004 \\
+DIP-EW & 13.894 & +1.06 & 13.188 & +0.61 \\
+Pathwise & 13.781 & +0.24$\pm$0.07 & 13.126 & +0.14$\pm$0.06 \\
+\bottomrule
+\end{tabular}
+\vskip -0.15in
+\end{table}
+
+\textbf{Optimising the heuristic directly.} The structured pathwise policy never ranks actions; it follows the gradient of simulated cost from DIP-EW. It is the best non-optimal method everywhere (\cref{tab:main}): exactly 0.24\% (A) and 0.14\% (B) from optimal, removing about 77\% of DIP-EW's gap, with every seed better than DIP-EW (\cref{tab:exact}). On C it is 1.00\% cheaper than DIP-EW ($p<10^{-17}$ for every seed) with a seed std of 0.002, against 0.04--0.27 for DQNs. It holds 13\% less stock and uses express more (5.2\% vs.\ 3.4\% of units), cutting waste from 1.0\% to 0.65\% of units at a slightly lower fill rate. A run takes about 20 CPU-minutes, against 6--13 for DQN.
 
 \begin{figure}[t]
 \centering
@@ -183,7 +232,7 @@ Residual DQN & 45 & 0.16 & 0.49 \\
 \vskip -0.15in
 \end{figure}
 
-\textbf{Cold-chain reliability.} \Cref{fig:rho}(a) shows that the value of the express channel grows with the damage probability, from 0.50\% to 0.56\% of total cost on B (exact) and from 1.5\% to 1.7\% on C (heuristics). It is larger on C because the regular lead time is three days instead of two. At the same time the gap of DIP-EW to the optimum grows from 0.47\% to 0.78\% (\cref{fig:rho}b): the heuristic projects waste assuming every shipment is healthy, and this assumption becomes worse as $\rho$ grows. The gap of Residual DQN is roughly flat (0.9--1.2\%), so at $\rho=0.3$ the two are within one standard deviation. In operational terms, all good policies use the express channel for only about 3\% of units. On C, Residual DQN wastes slightly less than DIP-EW (0.8\% vs.\ 1.0\% of units) at a lower fill rate (92.2\% vs.\ 93.7\%).
+\textbf{Cold-chain reliability.} The value of the express channel grows with the damage probability (\cref{fig:rho}a): from 0.50\% to 0.56\% of cost on B (exact) and from 1.5\% to 1.7\% on C, where the regular lead time is longer. DIP-EW's gap grows from 0.47\% to 0.78\% (\cref{fig:rho}b), since its waste projection assumes healthy shipments, while Residual DQN's stays at 0.9--1.2\%. All good policies use the express channel sparingly, for 2--5\% of units.
 
 \begin{figure}[t]
 \centering
@@ -194,39 +243,52 @@ Residual DQN & 45 & 0.16 & 0.49 \\
 \vskip -0.15in
 \end{figure}
 
-\textbf{What does the optimal policy know?} \Cref{fig:policy} compares the optimal policy with DIP-EW on A. When a large part of the stock has only one day left ($x_1\ge3$) and little fresher stock is available, the optimal policy often orders \emph{one more} unit than DIP-EW. These units cannot cover the day after tomorrow, and a waste projection based on mean demand does not fully capture that. When the shelf is empty, the optimal policy orders \emph{less} in total and shifts part of the order to the express channel (2 express units instead of 1), which hedges against a damaged regular batch. Both effects depend on the age profile, not only on the inventory position.
+\textbf{What the optimal policy knows.} When much of the stock has one day left ($x_1\ge3$) and little fresher stock is available, the optimal policy often orders one unit \emph{more} than DIP-EW (\cref{fig:policy}): those units cannot cover the day after tomorrow, which a mean-demand waste projection misses. With an empty shelf it orders \emph{less} in total and shifts part of the order to express, hedging against a damaged regular batch. Both effects depend on the age profile, not only on the inventory position, and are what the structured policy can learn through its state-dependent parameters.
 
 \begin{table}[t]
-\caption{State-feature ablation for joint DQN on B (5 seeds).}
-\label{tab:abl}
-\vskip 0.05in
+\caption{Multi-product cold chain. Top: test cost of DIP-EW tuned per product (indep.) or jointly (coord.) and of the structured policy (mean over 5 seeds for M3, 3 otherwise; std $\le0.03$; every seed beats coord.\ with $p<10^{-5}$). Bottom: M3 waste and fill rates (milk/meat/yogurt) and share of days the cold room overflows.}
+\label{tab:multi}
+\vskip 0.03in
 \centering\small
-\begin{tabular}{lrr}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrrr}
 \toprule
-State features & Cost & Gap\% \\
+ & M3 & M3-indep & M3-loose \\
 \midrule
-Full (age profile + weekday) & 13.34 $\pm$ 0.09 & +2.56 \\
-No age profile (total stock only) & 13.29 $\pm$ 0.09 & +2.20 \\
-No weekday & 13.52 $\pm$ 0.07 & +3.93 \\
+DIP-EW indep. & 42.15 & 42.19 & 39.94 \\
+DIP-EW coord. & 40.99 & 41.03 & 39.94 \\
+Pathwise & \textbf{40.54} & \textbf{40.53} & \textbf{39.80} \\
+\midrule
+vs.\ coord. & $-$1.08\% & $-$1.22\% & $-$0.36\% \\
+vs.\ indep. & $-$3.81\% & $-$3.95\% & $-$0.36\% \\
+\bottomrule
+\end{tabular}
+\vskip 0.04in
+\begin{tabular}{lccc}
+\toprule
+M3 & Waste\% & Fill\% & Overflow \\
+\midrule
+DIP-EW indep. & 1.6/7.1/0.3 & 93/88/93 & 25.5\% \\
+DIP-EW coord. & 0.9/7.2/0.1 & 90/88/88 & 9.7\% \\
+Pathwise & 0.9/5.5/0.1 & 91/84/89 & 5.9\% \\
 \bottomrule
 \end{tabular}
 \vskip -0.15in
 \end{table}
 
-\textbf{Ablation.} Removing the weekday from the state costs joint DQN 1.4 percentage points (\cref{tab:abl}), so the agent does exploit seasonality. Removing the age profile does \emph{not} hurt. Even though the optimal policy uses age information (\cref{fig:policy}), its value is below what DQN can resolve; this is consistent with the action-gap analysis.
+\textbf{Several products, one cold chain.} A tight shared cold room makes product-by-product heuristics 5.5\% costlier than without capacity limits (\cref{tab:multi}); joint tuning recovers about half of this, the structured policy 73\%. Its gain is mostly coordination: 1.08\% over the coordinated heuristic in M3 but only 0.36\% without capacities. It overflows on 5.9\% of days instead of 9.7\%, gives milk more room and stocks the short-lived, expensive meat more tightly, cutting meat waste from 7.2\% to 5.5\% at a lower meat fill rate. Damaging the whole truck or each product separately makes almost no difference: the binding coupling is the shared capacity.
 
 \section{Conclusion}
-We built a cold-chain inventory benchmark that combines perishability, random shelf-life damage, dual sourcing and weekly demand, and that can be solved exactly for realistic small instances. The exact optimum changes the picture an RL study would otherwise give. Every learning method we tested looks reasonable in isolation, yet a carefully designed heuristic, our waste-aware dual-index policy, is within 0.7--1.0\% of optimal and better than all of them. Residual DQN is the most reliable way to apply deep RL here: it is the best learner on every instance, the only one that matches the heuristic on the large instance, and it closes most of the gap between plain DQN and the heuristic. The exact action-gap analysis explains the limit: optimal decisions differ by about 1\% of a day's cost, far below the precision of TD-learned Q-values at $\gamma=0.99$. Learning gets relatively more attractive as the cold chain becomes less reliable, because hand-made waste projections then become less accurate.
+We built a cold-chain inventory benchmark that combines perishability, random shelf-life damage, dual sourcing and weekly demand, and that can be solved exactly for realistic small instances. The exact optimum changes the picture an RL study would otherwise give. Every value-based learner we tested looks reasonable in isolation, yet a carefully designed heuristic, our waste-aware dual-index policy, is within 0.6--1.1\% of optimal, better than all of them where the optimum is known, and matched only by Residual DQN on the larger instance. The exact action-gap analysis explains why: optimal decisions differ by about 1\% of a day's cost, far below the precision of TD-learned Q-values at $\gamma=0.99$. The remedy is to stop ranking actions. Keeping the heuristic's structure and descending simulated cost through the dynamics removes about three quarters of its gap, is 1\% cheaper than the heuristic where DP is intractable, and is far more stable across seeds than any DQN. The same method scales to several products sharing a cold room and a truck, where a joint-action DQN is out of reach, and coordinating them is worth 1.1\% beyond a jointly tuned heuristic and 3.8\% beyond product-by-product tuning. Learning pays most where hand-made rules must share coupled resources, and as the cold chain becomes less reliable.
 
-\textbf{Limitations and future work.} Our instances are single-product with a one-day express lead time, and the RL budget ($3$--$5\cdot10^5$ steps on a laptop CPU) is modest. Promising directions are (i) learners with lower-variance targets, e.g.\ distributional or advantage-learning methods \cite{sutton2018}, or policy-gradient methods that improve the heuristic directly; (ii) a damage-aware waste projection for DIP-EW, which our results suggest would close part of its growing gap; (iii) multi-store and multi-product cold chains, where exact DP is impossible and heuristics are much weaker.
+\textbf{Limitations and future work.} Demand is stationary Poisson with a weekly pattern, hyperparameters were not tuned, and the multi-product system has no certified optimum; a Lagrangian relaxation of the shared capacity or an information-relaxation bound \cite{brown2010} could provide one. Other directions are in-transit damage signals, whose value our DP can compute exactly, action-gap-increasing operators \cite{bellemare2016}, and demand calibrated on real sales.
 
 \bibliography{refs}
 \bibliographystyle{icml2025}
 
 \section*{Statement of Contributions}
-% TODO: replace the names and adjust this split to what each of you actually did.
-\textbf{Member One} formulated the MDP, implemented the simulator, the exact dynamic program and the classical policies (BS, TBS, DIP, DIP-EW) with their tuning, and ran the action-gap analysis.
-\textbf{Member Two} implemented tabular Q-learning/SARSA and the joint, branching and residual DQN agents, ran the reinforcement-learning, sensitivity and ablation experiments, and produced the figures.
+\textbf{Tianyi Chen (tc3485)} led the single-product study: formulated the cold-chain MDP; implemented the simulator, the exact dynamic program and the average-cost verification; implemented and tuned the classical policies (BS, TBS, DIP, DIP-EW); ran the exact action-gap and regret analysis; and developed the structured pathwise policy (the differentiable simulator, training, and its evaluation on instances A--C).
+\textbf{Ruofei Du (rd3224)} led the learning baselines and the multi-product study: implemented tabular Q-learning/SARSA and the joint, branching and residual DQN agents; ran the reinforcement-learning, sensitivity and ablation experiments with the paired significance tests; designed and implemented the multi-product cold chain (shared cold room and truck, correlated damage), the independent and coordinated heuristic tuning, and the coordinated pathwise policy and its experiments; and produced the figures.
 Both members designed the experiments and wrote the report together. Code and instructions to reproduce every number are available at \url{https://github.com/TEAXCIIMO/perishable-rl}.
 
 \end{document}

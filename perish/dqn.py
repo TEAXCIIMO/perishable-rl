@@ -66,6 +66,7 @@ class Agent:
         assert mode in ("joint", "branching", "residual")
         self.inst, self.mode, self.base, self.delta = inst, mode, base, delta
         self.use_age, self.use_dow, self.trust = use_age, use_dow, trust
+        self._base_cache = (None, None)
         if mode == "joint":
             self.heads = [inst.n_actions]
         elif mode == "branching":
@@ -76,6 +77,14 @@ class Agent:
             self.net = ResidualNet(self.n_features(), self.heads[0], hidden, v0)
         else:
             self.net = Net(self.n_features(), self.heads, hidden)
+
+    def base_orders(self, s):
+        """Base-policy orders, cached for the last state batch: features() and
+        to_orders() are called on the same array, and DIP-EW runs an L_r-day
+        projection per call. States are never modified in place after use."""
+        if self._base_cache[0] is not s:
+            self._base_cache = (s, self.base(s))
+        return self._base_cache[1]
 
     # ----- features -------------------------------------------------------
     def n_features(self):
@@ -95,7 +104,7 @@ class Agent:
             f.append(np.eye(7)[dow.astype(int)])
             f.append(demand_mean(inst, dow)[:, None] / (2 * inst.lam))
         if self.mode == "residual":
-            r, e = self.base(s)
+            r, e = self.base_orders(s)
             f += [r[:, None] / inst.Qr, e[:, None] / inst.Qe]
         return np.concatenate(f, axis=1).astype(np.float32)
 
@@ -125,7 +134,7 @@ class Agent:
             return a[:, 0], a[:, 1]
         width = 2 * self.delta + 1
         dr, de = a[:, 0] // width - self.delta, a[:, 0] % width - self.delta
-        r, e = self.base(s)
+        r, e = self.base_orders(s)
         return np.clip(r + dr, 0, inst.Qr), np.clip(e + de, 0, inst.Qe)
 
     def __call__(self, s):

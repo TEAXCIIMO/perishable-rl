@@ -1,6 +1,6 @@
 """Runs every experiment in the report.
 
-    python -m experiments.run --stage all        # everything (~1 h on 8 cores)
+    python -m experiments.run --stage all        # everything (~4 h on 8 cores)
     python -m experiments.run --stage dp         # or one stage at a time
 
 Stages (each appends JSON lines to results/<stage>.jsonl and skips jobs
